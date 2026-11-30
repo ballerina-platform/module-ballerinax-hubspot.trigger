@@ -20,3 +20,11 @@ bal asyncapi docs/spec/asyncapi.yaml --protocol http --with-tests -o ballerina/ 
 ```
 
 This overwrites `listener.bal`, `dispatcher_service.bal`, `service_types.bal`, and the data-types file in `ballerina/` with fresh output. Diff the result before committing - anything currently correct only because of a hand patch to these files (rather than to the spec or the generator itself) will be silently reverted by this command.
+
+## Observability (hand-written; keep when regenerating)
+
+The event-integration metrics live in the hand-written `ballerina/observability.bal`. Carry these calls over when the trigger is regenerated:
+
+- `listener.bal`: `init` resolves the listener's bind address and port (`resolveListenerEndpoint`), and `attach` passes them and the attach path to the `DispatcherService` constructor.
+- `dispatcher_service.bal`, `post .`: measures the body before the signature check (`observedBodySize`), counts a rejected request after the 401 (`observeRequestRejected`), reads the body without `check` so that a body that is not an array of events is counted (`observeRequestInvalid`), and counts the arrival and the acknowledgement of the batch and tags the request's span with its size (`observeRequestArrived`, `observeBatchSettled`).
+- `dispatcher_service.bal`, `dispatchBatchedEvents` and `executeRemoteFunc`: count each event as received (`observeReceived`) and time the payload binding (`observeDataBinding`). The binding is no longer `check`ed, so that a failure is counted before it is returned.

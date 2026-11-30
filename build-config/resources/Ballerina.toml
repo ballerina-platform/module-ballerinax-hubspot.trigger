@@ -1,5 +1,5 @@
 [package]
-distribution = "2201.13.0"
+distribution = "2201.14.2"
 org = "ballerinax"
 name = "hubspot.trigger"
 version = "@toml.version@"
@@ -9,3 +9,6 @@ keywords = ["Name/HubSpot Trigger", "Area/CRM & Sales", "Vendor/HubSpot", "Cost/
 icon = "icon.png"
 repository = "https://github.com/ballerina-platform/module-ballerinax-hubspot.trigger"
 include = ["metadata/**"]
+
+[build-options]
+observabilityIncluded = true

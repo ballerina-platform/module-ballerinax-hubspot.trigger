@@ -2,4 +2,4 @@
 org = "ballerina_example"
 name = "conversation_inbox_alert"
 version = "0.1.0"
-distribution = "2201.13.0"
+distribution = "2201.14.2"

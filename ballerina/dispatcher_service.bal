@@ -26,10 +26,12 @@ service class DispatcherService {
     private handler:NativeHandler nativeHandler = new ();
     private string? webhookSecret;
     private string callbackUrl;
+    private final readonly & EventContext eventContext;
 
-    isolated function init(string? webhookSecret, string callbackUrl) {
+    isolated function init(string? webhookSecret, string callbackUrl, ListenerEndpoint eventEndpoint, string basePath) {
         self.webhookSecret = webhookSecret;
         self.callbackUrl = callbackUrl;
+        self.eventContext = eventContext(eventEndpoint, basePath);
     }
 
     isolated function addServiceRef(string serviceType, GenericServiceType genericService) returns error? {
@@ -47,20 +49,30 @@ service class DispatcherService {
     }
 
     resource function post .(http:Caller caller, http:Request request) returns error? {
+        int? bodySize = observedBodySize(request);
         error? verifyResult = self.verifyWebhookSignature(request, self.webhookSecret);
         if verifyResult is error {
             string reason = verifyResult.message().startsWith("Unauthorized:") ? verifyResult.message() : "Unauthorized: Malformed Request";
             log:printWarn("WEBHOOK_SIGNATURE_REJECTED", reason = reason, path = request.rawPath);
             http:Response r = new;
             r.statusCode = http:STATUS_UNAUTHORIZED;
-            check caller->respond(r);
+            error? ackResult = caller->respond(r);
+            observeRequestRejected(self.eventContext, bodySize, verifyResult, ackResult);
+            check ackResult;
             return;
         }
-        json payload = check request.getJsonPayload();
-        json[] eventsArray = check payload.ensureType();
+        json|error payload = request.getJsonPayload();
+        json[]|error eventsArray = payload is json ? payload.ensureType() : payload;
+        if eventsArray is error {
+            observeRequestInvalid(self.eventContext, bodySize);
+            return eventsArray;
+        }
+        observeRequestArrived(self.eventContext, bodySize, eventsArray.length());
         http:Response ackResponse = new;
         ackResponse.statusCode = http:STATUS_OK;
-        check caller->respond(ackResponse);
+        error? ackResult = caller->respond(ackResponse);
+        observeBatchSettled(self.eventContext, eventsArray, ackResult);
+        check ackResult;
         _ = start self.dispatchBatchedEvents(eventsArray, "");
     }
 
@@ -68,6 +80,7 @@ service class DispatcherService {
         foreach json event in eventsArray {
             json|error eventTypeField = event.subscriptionType;
             if eventTypeField is error {
+                observeReceived(self.eventContext, OUTCOME_SKIPPED, REASON_VALIDATION_FAILED, NONE, NONE);
                 log:printError("DISPATCH_FAILED", eventTypeField);
                 continue;
             }
@@ -76,6 +89,7 @@ service class DispatcherService {
             if dispatchResult is error {
                 log:printError("DISPATCH_FAILED", dispatchResult);
             } else if !dispatchResult {
+                observeReceived(self.eventContext, OUTCOME_SKIPPED, REASON_NO_HANDLER_MATCHED, NONE, eventTypeOf(event));
                 log:printWarn("NO_HANDLER_FOR_EVENT", eventIdentifier = elementEventType);
             }
         }
@@ -355,9 +369,17 @@ service class DispatcherService {
         GenericServiceType? genericService = self.services[serviceTypeStr];
         if genericService is GenericServiceType {
             service object {} serviceObj = genericService;
-            any boundEvent = check self.nativeHandler.bindEventPayload(serviceObj, eventFunction, payload);
+            decimal bindingStartedAt = time:monotonicNow();
+            any|error boundEvent = self.nativeHandler.bindEventPayload(serviceObj, eventFunction, payload);
+            observeDataBinding(self.eventContext, eventFunction, bindingStartedAt, boundEvent);
+            if boundEvent is error {
+                observeReceived(self.eventContext, OUTCOME_SKIPPED, REASON_VALIDATION_FAILED, eventFunction, subscriptionEventType(eventName));
+                return boundEvent;
+            }
+            observeReceived(self.eventContext, OUTCOME_SUCCESS, NONE, eventFunction, subscriptionEventType(eventName));
             check self.nativeHandler.invokeRemoteFunction(boundEvent, eventName, eventFunction, serviceObj);
         } else {
+            observeReceived(self.eventContext, OUTCOME_SKIPPED, REASON_NO_HANDLER_MATCHED, NONE, subscriptionEventType(eventName));
             log:printDebug("SERVICE_NOT_ATTACHED", serviceType = serviceTypeStr, eventName = eventName);
         }
     }

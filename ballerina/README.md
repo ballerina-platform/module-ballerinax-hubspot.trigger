@@ -313,7 +313,7 @@ but not for a real deployment. For production use:
 
 |                               | Version                       |
 |-------------------------------|-------------------------------|
-| Ballerina Language            | Ballerina Swan Lake 2201.13.0 |
+| Ballerina Language            | Ballerina Swan Lake 2201.14.2 |
 
 ## Quickstart
 
